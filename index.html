@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Mafiya: tungi shahar</title>
+<link href="https://fonts.googleapis.com/css2?family=Limelight&family=Old+Standard+TT:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#14100d;--panel:#211a15;--paper:#e8dcc0;--gold:#c39a4b;--wine:#7c1f27;color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:17px/1.5 "Old Standard TT",Georgia,serif;color:var(--paper);min-height:100vh;
+ background:repeating-linear-gradient(90deg,#ffffff05 0 2px,transparent 2px 26px),radial-gradient(circle at 50% 0,#3a2a1a,var(--bg) 70%);
+ padding:calc(14px + env(safe-area-inset-top)) 12px calc(14px + env(safe-area-inset-bottom))}
+main{max-width:920px;margin:auto}
+h1{font:400 clamp(38px,11vw,72px)/1.1 Limelight,serif;color:var(--gold);text-align:center}
+h2{font:400 22px Limelight,serif;color:var(--gold);margin-bottom:8px}
+.sub{text-align:center;font-style:italic;margin-bottom:18px}
+.box{background:var(--panel);border:3px double var(--gold);padding:14px;margin-bottom:12px}
+input,button{font:inherit;padding:11px 14px;border:1px solid var(--gold);border-radius:2px}
+input{width:100%;background:#0e0b09;color:var(--paper)}
+button{background:var(--wine);color:var(--paper);cursor:pointer;font-weight:700}
+button:focus-visible,input:focus-visible{outline:3px solid var(--paper)}
+button.alt{background:transparent}
+button.sel{background:var(--gold);color:var(--bg)}
+.row{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}.row>input{flex:1;min-width:0;width:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
+.card{border:1px solid var(--gold);padding:10px;text-align:center;word-break:break-word}
+.dead{opacity:.4;text-decoration:line-through}
+#say{background:var(--paper);color:#241a10;border-color:var(--wine);font-size:19px;font-style:italic}
+#log{height:240px;overflow-y:auto;background:#0e0b09;padding:8px;word-break:break-word}
+#log b{color:var(--gold)}
+.hide{display:none!important}
+@media(min-width:760px){#game{display:grid;grid-template-columns:1.3fr 1fr;gap:12px;align-items:start}#top{grid-column:1/-1}}
+</style>
+</head>
+<body>
+<main>
+<h1>Mafiya</h1>
+<p class="sub">Shahar uxlaydi, sirlar uyg‘onadi. 1929-yil.</p>
+
+<section id="home" class="box">
+ <input id="name" maxlength="16" placeholder="Laqabingiz">
+ <div class="row"><button id="create">Yangi xona ochish</button></div>
+ <div class="row"><input id="code" maxlength="5" placeholder="Xona kodi"><button id="join">Qo‘shilish</button></div>
+ <p id="err" role="alert"></p>
+</section>
+
+<section id="game" class="hide">
+ <div id="top">
+  <div class="box row" style="justify-content:space-between;align-items:center;margin-top:0">
+   <span id="info"></span><button id="snd" class="alt"></button>
+  </div>
+  <div class="box" id="say" aria-live="polite"></div>
+ </div>
+ <div>
+  <div class="box" id="me"></div>
+  <div class="box"><h2>O‘yinchilar</h2><div class="grid" id="players"></div><div class="row" id="ctrl"></div></div>
+ </div>
+ <div class="box">
+  <h2 id="chatTitle">Muhokama</h2><div id="log"></div>
+  <div class="row"><input id="msg" maxlength="200" placeholder="Fikringizni yozing"><button id="send">Yuborish</button></div>
+ </div>
+</section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const PRE='mafiya-uz-';
+const ROLE={mafia:['🔫 Mafiya','Tunda sheriklaringiz bilan qurbon tanlang.'],don:['🎩 Don','Mafiya boshlig‘i. Qurbon tanlovida ovozingiz hal qiladi.'],kom:['🕵️ Komissar','Har tunda bir kishini tekshiring.'],doc:['⚕️ Doktor','Har tunda bir kishini qutqaring (o‘zingizni ham).'],civ:['👤 Tinch aholi','Kunduzi mafiyani toping va ovoz bering.']};
+const isMaf=r=>r==='mafia'||r==='don';
+let peer,conn,isHost=false,S=null,lastSay=0,sound=false;
+let myId=sessionStorage.mid||(sessionStorage.mid=Math.random().toString(36).slice(2,10));
+
+/* ---------- Boshlovchi ovozi ---------- */
+// audio/<kalit>.mp3 bo'lsa o'sha yangraydi, bo'lmasa brauzer ovozi o'qiydi
+const player=new Audio();
+function speak(key,text){
+ if(!sound)return;
+ window.speechSynthesis?.cancel();
+ player.muted=false;player.src='audio/'+key+'.mp3';
+ player.play().catch(e=>{if(e.name!=='AbortError')tts(text)});
+}
+function tts(text){
+ if(!window.speechSynthesis)return;
+ const vs=speechSynthesis.getVoices();
+ const uz=vs.find(v=>v.lang.startsWith('uz')),tr=vs.find(v=>v.lang.startsWith('tr'));
+ // turkcha ovoz o'zbekchani to'g'riroq o'qishi uchun harflar moslanadi
+ if(!uz&&tr)text=text.toLowerCase().replace(/o[‘'’]/g,'ö').replace(/g[‘'’]/g,'ğ').replace(/sh/g,'ş').replace(/ch/g,'ç').replace(/j/g,'c').replace(/x/g,'h').replace(/q/g,'k');
+ const u=new SpeechSynthesisUtterance(text);
+ const v=uz||tr;if(v){u.voice=v;u.lang=v.lang}else u.lang='uz-UZ';
+ u.rate=.9;u.pitch=.8;speechSynthesis.cancel();speechSynthesis.speak(u);
+}
+function unlock(on){sound=on;
+ // iPhone ovozni faqat tugma bosilganda ochadi
+ if(on){player.muted=true;player.src='audio/tie.mp3';player.play().then(()=>{if(player.muted)player.pause()}).catch(()=>{})}else player.pause();
+ if(window.speechSynthesis)speechSynthesis.speak(new SpeechSynthesisUtterance(''));$('snd').textContent=sound?'🔊 Ovoz yoniq':'🔇 Ovoz o‘chiq'}
+
+/* ---------- Server (xona egasi telefonida) ---------- */
+const G={players:[],conns:{},phase:'lobby',round:0,acts:{},chat:[],say:null,end:0,started:0};
+let sayN=0;
+const P=id=>G.players.find(p=>p.id===id);
+const alive=()=>G.players.filter(p=>p.alive);
+function narrate(key,text){G.say={n:++sayN,key,text};G.chat.push({from:'Boshlovchi',text,ch:'all'})}
+function setPhase(ph,sec){G.phase=ph;G.acts={};G.started=Date.now();G.end=sec?Date.now()+sec*1000:0}
+
+function startGame(){
+ const n=G.players.length;if(n<4)return;
+ const m=Math.max(1,Math.floor(n/4));
+ const roles=[];
+ for(let i=0;i<m;i++)roles.push(i===0&&n>=7?'don':'mafia');
+ roles.push('kom');if(n>=5)roles.push('doc');
+ while(roles.length<n)roles.push('civ');
+ for(let i=n-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[roles[i],roles[j]]=[roles[j],roles[i]]}
+ G.players.forEach((p,i)=>Object.assign(p,{role:roles[i],alive:true,note:''}));
+ G.round=0;G.chat=[];night(`Shaharga xush kelibsiz. O‘yinda ${n} kishi, ulardan ${m} nafari mafiya. Rolingizni yashirincha ko‘ring.`,'start');
+}
+function night(intro,key){
+ G.round++;setPhase('night',45);
+ narrate(key||'night',(intro?intro+' ':'')+'Tun tushdi. Shahar uxlaydi. Mafiya, komissar va doktor, o‘z ishingizni bajaring.');
+}
+// eng ko'p ovoz olgan; teng bo'lsa null
+function top(list){
+ const c={};list.forEach(t=>c[t]=(c[t]||0)+1);
+ const s=Object.entries(c).sort((a,b)=>b[1]-a[1]);
+ return !s.length||(s[1]&&s[1][1]===s[0][1])?null:s[0][0];
+}
+function endNight(){
+ const maf=alive().filter(p=>isMaf(p.role));
+ const don=maf.find(p=>p.role==='don');
+ const picks=maf.map(p=>G.acts[p.id]).filter(Boolean);
+ const target=(don&&G.acts[don.id])||top(picks)||picks[Math.floor(Math.random()*picks.length)];
+ const doc=alive().find(p=>p.role==='doc');
+ const saved=doc&&G.acts[doc.id];
+ let text,key;
+ if(target&&target!==saved){P(target).alive=false;text=`Tong otdi. Afsuski, bu tunda ${P(target).name} halok bo‘ldi.`;key='morning_dead'}
+ else{text='Tong otdi. Bu tunda hech kim halok bo‘lmadi.';key='morning_safe'}
+ if(checkWin(text))return;
+ setPhase('day',120);narrate(key,text+' Muhokama boshlandi.');
+}
+function endVote(){
+ const out=top(Object.values(G.acts));
+ let text='Ovozlar teng yoki yetarli emas. Bugun hech kim chiqarilmadi.',key='tie';
+ if(out){const p=P(out);p.alive=false;key='exile';text=`Shahar qarori bilan ${p.name} chiqarildi. U ${ROLE[p.role][0].slice(3)} edi.`}
+ if(!checkWin(text))night(text,key);
+}
+function checkWin(prefix){
+ const m=alive().filter(p=>isMaf(p.role)).length,t=alive().length-m;
+ if(m&&m<t)return false;
+ setPhase('end');
+ narrate(m?'win_mafia':'win_town',prefix+(m?' Mafiya g‘alaba qozondi. Shahar ularning qo‘lida.':' Tinch aholi g‘alaba qozondi. Mafiya tor-mor etildi.'));
+ return true;
+}
+function next(){
+ if(G.phase==='night')endNight();
+ else if(G.phase==='day'){setPhase('vote',45);narrate('vote','Ovoz berish vaqti keldi. Kimni mafiya deb o‘ylaysiz?')}
+ else if(G.phase==='vote')endVote();
+ broadcast();
+}
+function channel(p){
+ if(G.phase==='lobby'||G.phase==='end')return 'all';
+ if(!p.alive)return 'dead';
+ if(G.phase==='night')return isMaf(p.role)?'maf':null;
+ return 'all';
+}
+function handle(id,d){
+ const p=P(id);if(!p)return;
+ if(d.t==='chat'){
+  const ch=channel(p),text=String(d.text||'').trim().slice(0,200);
+  if(!ch||!text)return;
+  G.chat.push({from:p.name,text,ch});if(G.chat.length>150)G.chat.shift();
+ }
+ if(d.t==='pick'&&p.alive){
+  const q=P(d.target);if(!q||!q.alive)return;
+  if(G.phase==='vote'&&q!==p)G.acts[id]=q.id;
+  else if(G.phase==='night'&&p.role!=='civ'){
+   if(isMaf(p.role)&&isMaf(q.role))return;
+   if(p.role==='kom'){if(G.acts[id]||q===p)return;p.note=`${q.name}: ${isMaf(q.role)?'MAFIYA':'mafiya emas'}`}
+   G.acts[id]=q.id;
+  }else return;
+ }
+ broadcast();
+}
+function view(p){
+ const end=G.phase==='end';
+ const mate=q=>isMaf(p.role)&&isMaf(q.role);
+ return{phase:G.phase,round:G.round,say:G.say,left:G.end?Math.max(0,Math.ceil((G.end-Date.now())/1000)):0,
+  me:{id:p.id,role:p.role,alive:p.alive,note:p.note,pick:G.acts[p.id],ch:channel(p)},
+  players:G.players.map(q=>({id:q.id,name:q.name,alive:q.alive,role:(end||q===p||mate(q))?q.role:null,votes:G.phase==='vote'?Object.values(G.acts).filter(x=>x===q.id).length:0})),
+  chat:G.chat.filter(m=>m.ch==='all'||(m.ch==='maf'&&(isMaf(p.role)||end))||(m.ch==='dead'&&(!p.alive||end))).slice(-60)};
+}
+function broadcast(){
+ G.players.forEach(p=>{if(p.id===myId)render(view(p));else if(G.conns[p.id]?.open)G.conns[p.id].send(view(p))});
+}
+function tick(){
+ if(!['night','day','vote'].includes(G.phase))return;
+ const need=alive().filter(p=>G.phase==='vote'||(G.phase==='night'&&p.role!=='civ'));
+ const done=G.phase!=='day'&&Date.now()-G.started>12000&&need.every(p=>G.acts[p.id]);
+ if(Date.now()>G.end||done)next();else broadcast();
+}
+
+/* ---------- Ulanish ---------- */
+const fail=t=>$('err').textContent=t;
+function getName(){const n=$('name').value.trim();if(!n)fail('Avval laqabingizni yozing.');return n}
+$('create').onclick=()=>{
+ const name=getName();if(!name)return;unlock(true);fail('Xona ochilmoqda…');
+ const code=Math.random().toString(36).slice(2,7).toUpperCase();
+ peer=new Peer(PRE+code);
+ peer.on('open',()=>{
+  isHost=true;G.code=code;G.players=[{id:myId,name,alive:true}];enter(code);broadcast();setInterval(tick,1000);
+ });
+ peer.on('error',e=>fail('Ulanishda xato: '+e.type+'. Qayta urinib ko‘ring.'));
+ peer.on('connection',c=>{
+  let pid;
+  c.on('data',d=>{
+   if(d.t==='join'){
+    let p=P(d.id);
+    if(!p){
+     if(G.phase!=='lobby'||G.players.length>=20)return c.send({error:'O‘yin boshlangan yoki xona to‘la.'});
+     let nm=String(d.name).slice(0,16);while(G.players.some(x=>x.name===nm))nm+='*';
+     G.players.push({id:d.id,name:nm,alive:true});
+    }
+    pid=d.id;G.conns[pid]=c;broadcast();
+   }else if(pid)handle(pid,d);
+  });
+ });
+};
+$('join').onclick=()=>{
+ const name=getName(),code=$('code').value.trim().toUpperCase();
+ if(!name||!code)return fail('Laqab va xona kodini yozing.');
+ unlock(false);fail('Ulanmoqda…');
+ peer=new Peer();
+ peer.on('error',()=>fail('Xona topilmadi. Kodni tekshiring.'));
+ peer.on('open',()=>connect(code,name));
+};
+function connect(code,name){
+ conn=peer.connect(PRE+code,{reliable:true});
+ conn.on('open',()=>{conn.send({t:'join',id:myId,name});enter(code)});
+ conn.on('data',d=>d.error?(alert(d.error),location.reload()):render(d));
+ conn.on('close',()=>{$('say').textContent='Aloqa uzildi. Qayta ulanmoqda…';setTimeout(()=>connect(code,name),2500)});
+}
+let room='';
+function enter(code){room=code;$('home').classList.add('hide');$('game').classList.remove('hide')}
+const act=d=>isHost?handle(myId,d):conn.send(d);
+
+/* ---------- Ekran ---------- */
+const NAMES={lobby:'Kutish zali',night:'Tun',day:'Kunduz',vote:'Ovoz berish',end:'O‘yin tugadi'};
+function render(s){
+ S=s;const me=s.me,ph=s.phase;
+ $('info').textContent=`Xona: ${room} | ${NAMES[ph]}${s.round?' '+s.round:''}${s.left?' | '+s.left+' s':''}`;
+ $('say').textContent=s.say?s.say.text:'Do‘stlaringizga xona kodini yuboring. Kamida 4 kishi kerak.';
+ if(s.say&&s.say.n!==lastSay){lastSay=s.say.n;speak(s.say.key,s.say.text)}
+ $('me').innerHTML=ph==='lobby'?`<h2>${s.players.length} kishi yig‘ildi</h2>`:
+  `<h2>${ROLE[me.role][0]}${me.alive?'':' (o‘yindan chiqdingiz)'}</h2><p>${ROLE[me.role][1]}</p>${me.note?`<p><b>Tekshiruv: ${esc(me.note)}</b></p>`:''}`;
+ const can=q=>me.alive&&q.alive&&(ph==='vote'?q.id!==me.id:ph==='night'&&me.role!=='civ'&&!(isMaf(me.role)&&isMaf(q.role))&&!(me.role==='kom'&&(me.pick||q.id===me.id)));
+ $('players').innerHTML=s.players.map(q=>{
+  const label=`${esc(q.name)}${q.id===me.id?' (siz)':''}${q.role&&ph!=='lobby'?'<br><small>'+ROLE[q.role][0]+'</small>':''}${q.votes?'<br>Ovoz: '+q.votes:''}`;
+  return can(q)?`<button class="${me.pick===q.id?'sel':'alt'}" data-id="${esc(q.id)}">${label}</button>`:`<div class="card ${q.alive?'':'dead'}">${label}</div>`;
+ }).join('');
+ $('ctrl').innerHTML=!isHost?'':ph==='lobby'?`<button id="go" ${s.players.length<4?'disabled':''}>O‘yinni boshlash</button>`:
+  ph==='end'?'<button id="go">Yana o‘ynash</button>':'<button id="go" class="alt">Keyingi bosqich</button>';
+ $('chatTitle').textContent=me.ch==='maf'?'Mafiya maxfiy chati':me.ch==='dead'?'Arvohlar chati':'Muhokama';
+ $('msg').disabled=$('send').disabled=!me.ch;
+ $('msg').placeholder=me.ch?'Fikringizni yozing':'Tunda sukut saqlanadi';
+ const html=s.chat.map(m=>`<p><b>${esc(m.from)}:</b> ${esc(m.text)}</p>`).join(''),log=$('log');
+ if(log.dataset.h!==html){log.dataset.h=html;log.innerHTML=html;log.scrollTop=log.scrollHeight}
+}
+$('players').onclick=e=>{const b=e.target.closest('[data-id]');if(b)act({t:'pick',target:b.dataset.id})};
+$('ctrl').onclick=e=>{
+ if(e.target.id!=='go')return;
+ if(G.phase==='lobby'){startGame();broadcast()}
+ else if(G.phase==='end'){G.phase='lobby';G.say=null;G.chat=[];G.round=0;G.players.forEach(p=>p.alive=true);broadcast()}
+ else next();
+};
+function send(){const text=$('msg').value.trim();if(!text)return;act({t:'chat',text});$('msg').value=''}
+$('send').onclick=send;
+$('msg').onkeydown=e=>{if(e.key==='Enter')send()};
+$('snd').onclick=()=>{unlock(!sound);if(sound&&S?.say)speak(S.say.key,S.say.text)};
+</script>
+</body>
+</html>
