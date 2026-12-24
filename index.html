@@ -121,7 +121,7 @@ function night(intro,key){
  narrate(key||'night',(intro?intro+' ':'')+'Tun tushdi. Shahar uxlaydi. Mafiya, komissar va doktor, o‘z ishingizni bajaring.');
 }
 // eng ko'p ovoz olgan; teng bo'lsa null
-function top(list){
+function most(list){
  const c={};list.forEach(t=>c[t]=(c[t]||0)+1);
  const s=Object.entries(c).sort((a,b)=>b[1]-a[1]);
  return !s.length||(s[1]&&s[1][1]===s[0][1])?null:s[0][0];
@@ -130,7 +130,7 @@ function endNight(){
  const maf=alive().filter(p=>isMaf(p.role));
  const don=maf.find(p=>p.role==='don');
  const picks=maf.map(p=>G.acts[p.id]).filter(Boolean);
- const target=(don&&G.acts[don.id])||top(picks)||picks[Math.floor(Math.random()*picks.length)];
+ const target=(don&&G.acts[don.id])||most(picks)||picks[Math.floor(Math.random()*picks.length)];
  const doc=alive().find(p=>p.role==='doc');
  const saved=doc&&G.acts[doc.id];
  let text,key;
@@ -140,7 +140,7 @@ function endNight(){
  setPhase('day',120);narrate(key,text+' Muhokama boshlandi.');
 }
 function endVote(){
- const out=top(Object.values(G.acts));
+ const out=most(Object.values(G.acts));
  let text='Ovozlar teng yoki yetarli emas. Bugun hech kim chiqarilmadi.',key='tie';
  if(out){const p=P(out);p.alive=false;key='exile';text=`Shahar qarori bilan ${p.name} chiqarildi. U ${ROLE[p.role][0].slice(3)} edi.`}
  if(!checkWin(text))night(text,key);
