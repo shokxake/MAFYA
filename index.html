@@ -205,12 +205,13 @@ const fail=t=>$('err').textContent=t;
 function getName(){const n=$('name').value.trim();if(!n)fail('Avval laqabingizni yozing.');return n}
 $('create').onclick=()=>{
  const name=getName();if(!name)return;unlock(true);fail('Xona ochilmoqda…');
- const code=Math.random().toString(36).slice(2,7).toUpperCase();
+ const code=Array.from({length:5},()=>'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[Math.floor(Math.random()*31)]).join('');
  peer=new Peer(PRE+code);
  peer.on('open',()=>{
   isHost=true;G.code=code;G.players=[{id:myId,name,alive:true}];enter(code);broadcast();setInterval(tick,1000);
  });
  peer.on('error',e=>fail('Ulanishda xato: '+e.type+'. Qayta urinib ko‘ring.'));
+ keepAlive();
  peer.on('connection',c=>{
   let pid;
   c.on('data',d=>{
@@ -231,9 +232,16 @@ $('join').onclick=()=>{
  if(!name||!code)return fail('Laqab va xona kodini yozing.');
  unlock(false);fail('Ulanmoqda…');
  peer=new Peer();
- peer.on('error',()=>fail('Xona topilmadi. Kodni tekshiring.'));
+ peer.on('error',e=>fail(e.type==='peer-unavailable'?'Xona topilmadi. Kodni tekshiring. Xona ochgan odam sayt ochiq turgan holda qaytsin, keyin qayta bosing.':'Ulanishda xato: '+e.type));
+ keepAlive();
  peer.on('open',()=>connect(code,name));
 };
+// telefon boshqa ilovaga o'tganda uzilgan aloqani tiklaydi
+function keepAlive(){
+ const p=peer,fix=()=>{if(!p.destroyed&&p.disconnected)p.reconnect()};
+ p.on('disconnected',()=>setTimeout(fix,1000));
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)fix()});
+}
 function connect(code,name){
  conn=peer.connect(PRE+code,{reliable:true});
  conn.on('open',()=>{conn.send({t:'join',id:myId,name});enter(code)});
